@@ -22,13 +22,15 @@ fun ManualControlScreen(viewModel: MainViewModel) {
 
     val feedback by viewModel.robotFeedback.collectAsState()
     val isConnected by viewModel.isConnected.collectAsState()
+    val isRunning by viewModel.isRunning.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
 
-    val targetRadius = radiusInput.toFloatOrNull() ?: 0f
-    val targetAngle = angleInput.toFloatOrNull() ?: 0f
+    // Null when empty or not a number. Never 0: that would drive the robot to the origin.
+    val targetRadius = radiusInput.toFloatOrNull()
+    val targetAngle = angleInput.toFloatOrNull()
 
-    val radiusErrorStr = calculateManualPercentage(targetRadius, feedback.movedRadius.toDouble())
-    val angleErrorStr = calculateManualPercentage(targetAngle, feedback.movedAngle.toDouble())
+    val radiusErrorStr = calculateManualPercentage(targetRadius ?: 0f, feedback.movedRadius.toDouble())
+    val angleErrorStr = calculateManualPercentage(targetAngle ?: 0f, feedback.movedAngle.toDouble())
     val movedRadiusStr = String.format(Locale.US, "%.2f", feedback.movedRadius)
     val movedAngleStr = String.format(Locale.US, "%.2f", feedback.movedAngle)
 
@@ -59,8 +61,12 @@ fun ManualControlScreen(viewModel: MainViewModel) {
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { viewModel.sendManualMoveCommand(targetRadius, targetAngle) },
-                enabled = isConnected,
+                onClick = {
+                    if (targetRadius != null && targetAngle != null) {
+                        viewModel.sendManualMoveCommand(targetRadius, targetAngle)
+                    }
+                },
+                enabled = isConnected && !isRunning && targetRadius != null && targetAngle != null,
                 modifier = Modifier.weight(1f).height(50.dp)
             ) { Text("MOVE ROBOT") }
 
@@ -75,6 +81,16 @@ fun ManualControlScreen(viewModel: MainViewModel) {
                 modifier = Modifier.weight(1f).height(50.dp)
             ) { Text("ABORT") }
         }
+
+        OutlinedButton(
+            onClick = {
+                viewModel.sendManualMoveCommand(0f, 0f)
+                radiusInput = ""
+                angleInput = ""
+            },
+            enabled = isConnected && !isRunning,
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) { Text("RETURN TO ORIGIN") }
 
         Divider(modifier = Modifier.padding(vertical = 16.dp))
 

@@ -39,6 +39,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var currentFeedbackStepIndex = 0
 
+    /** From Send until the last step reports, the robot cancels, ABORT, or the connection is lost. */
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
     private val _discoveredDevices = MutableStateFlow<List<NsdServiceInfo>>(emptyList())
     val discoveredDevices: StateFlow<List<NsdServiceInfo>> = _discoveredDevices.asStateFlow()
 
@@ -64,13 +68,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             rosRepository.feedbackEvents.collect(::handleFeedback)
         }
+        viewModelScope.launch {
+            connectionState.collect { if (it != ConnectionState.CONNECTED) _isRunning.value = false }
+        }
     }
 
     private fun handleFeedback(feedback: RobotFeedback) {
         if (!feedback.error.isNullOrEmpty()) {
             // Carries a position too, but no step was completed.
             addSystemLog(SystemLog(System.currentTimeMillis(), "Robot", feedback.error, LogType.ERROR))
-        } else if (feedback.movedRadius != 0.0f || feedback.movedAngle != 0.0f || feedback.errorVector != 0.0f) {
+            // "busy" only refuses a new command: a sequence that is already under way carries on.
+            if (!feedback.error.startsWith("busy") || currentFeedbackStepIndex == 0) _isRunning.value = false
+        } else if (feedback.logMessage.isNullOrEmpty() ||
+            feedback.movedRadius != 0.0f || feedback.movedAngle != 0.0f || feedback.errorVector != 0.0f
+        ) {
+            // All zeros without a log text is a real result: the robot is exactly at the origin.
             updateAutomationStepFeedback(feedback)
         }
         if (!feedback.logMessage.isNullOrEmpty()) {
@@ -207,8 +219,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stopDiscovery()
         viewModelScope.launch {
             clearErrorMessage()
-            _automationStepsList.value = emptyList()
-            currentFeedbackStepIndex = 0
             rosRepository.connect(ipAddress)
         }
     }
@@ -216,8 +226,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() {
         rosRepository.disconnect()
         clearErrorMessage()
-        _automationStepsList.value = emptyList()
-        currentFeedbackStepIndex = 0
     }
 
     fun setErrorMessage(message: String) {
@@ -235,9 +243,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendAutomationFile(automationFile: AutomationFile) {
+        // Without the results of an earlier run.
+        val steps = automationFile.steps.map { AutomationStep(it.slNo, it.radius, it.angle, it.delaySeconds) }
         currentFeedbackStepIndex = 0
-        _automationStepsList.value = automationFile.steps
-        rosRepository.publish(RosRepository.TOPIC_MOVE, Json.encodeToString(automationFile))
+        _automationStepsList.value = steps
+        _isRunning.value = rosRepository.publish(RosRepository.TOPIC_MOVE, Json.encodeToString(AutomationFile(steps)))
+    }
+
+    fun addStep(radius: Float, angle: Float, delaySeconds: Long) {
+        val steps = _automationStepsList.value
+        _automationStepsList.value = steps + AutomationStep(steps.size + 1, radius, angle, delaySeconds)
+    }
+
+    fun removeStep(index: Int) {
+        _automationStepsList.value = _automationStepsList.value
+            .filterIndexed { i, _ -> i != index }
+            .mapIndexed { i, step -> step.copy(slNo = i + 1) }
     }
 
     /**
@@ -248,14 +269,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (rosRepository.publish(RosRepository.TOPIC_SYSTEM, "STOP")) {
             setErrorMessage("Stop sent")
         }
-        // No run in progress: later feedback must not be written into the step table.
-        currentFeedbackStepIndex = Int.MAX_VALUE
+        // Later feedback must not be written into the step table.
+        _isRunning.value = false
     }
 
     /** Feedback carries no step id: the n-th feedback is applied to the n-th step. */
     private fun updateAutomationStepFeedback(feedback: RobotFeedback) {
         val currentList = _automationStepsList.value.toMutableList()
-        if (currentFeedbackStepIndex < currentList.size) {
+        if (_isRunning.value && currentFeedbackStepIndex < currentList.size) {
             val stepToUpdate = currentList[currentFeedbackStepIndex]
             val rErrorVal = stepToUpdate.radius - feedback.movedRadius
             val aErrorVal = stepToUpdate.angle - feedback.movedAngle
@@ -269,12 +290,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentList[currentFeedbackStepIndex] = updatedStep
             _automationStepsList.value = currentList
             currentFeedbackStepIndex++
+            if (currentFeedbackStepIndex == currentList.size) _isRunning.value = false
         }
     }
 
     fun updateStepsListForDisplay(steps: List<AutomationStep>) {
         _automationStepsList.value = steps
-        currentFeedbackStepIndex = 0
         clearErrorMessage()
     }
 

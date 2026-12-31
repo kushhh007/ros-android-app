@@ -6,20 +6,24 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +38,8 @@ fun AutomatedControlScreen(viewModel: MainViewModel) {
     val context = LocalContext.current
     val automationSteps by viewModel.automationStepsList.collectAsState()
     val isConnected by viewModel.isConnected.collectAsState()
+    val isRunning by viewModel.isRunning.collectAsState()
+    var stepToRemove by remember { mutableStateOf<Int?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -69,6 +75,7 @@ fun AutomatedControlScreen(viewModel: MainViewModel) {
                         )
                     )
                 },
+                enabled = !isRunning,
                 modifier = Modifier.weight(1f)
             ) { Text("Load Excel") }
 
@@ -95,9 +102,9 @@ fun AutomatedControlScreen(viewModel: MainViewModel) {
                     val automationFile = AutomationFile(steps = automationSteps)
                     viewModel.sendAutomationFile(automationFile)
                 },
-                enabled = isConnected && automationSteps.isNotEmpty(),
+                enabled = isConnected && !isRunning && automationSteps.isNotEmpty(),
                 modifier = Modifier.weight(1f)
-            ) { Text("Send") }
+            ) { Text(if (isRunning) "Running..." else "Send") }
 
             Button(
                 onClick = { viewModel.abort() },
@@ -106,6 +113,8 @@ fun AutomatedControlScreen(viewModel: MainViewModel) {
                 modifier = Modifier.weight(1f)
             ) { Text("Abort") }
         }
+
+        AddPointRow(enabled = !isRunning, onAdd = viewModel::addStep)
 
         // Table header
         Row(modifier = Modifier.fillMaxWidth().background(Color.LightGray).padding(8.dp)) {
@@ -121,18 +130,80 @@ fun AutomatedControlScreen(viewModel: MainViewModel) {
         }
 
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).border(1.dp, Color.Gray)) {
-            items(automationSteps) { step ->
-                AutomationStepRow(step)
+            itemsIndexed(automationSteps) { index, step ->
+                AutomationStepRow(
+                    step,
+                    Modifier.clickable(enabled = !isRunning, onClickLabel = "Remove point") { stepToRemove = index }
+                )
                 Divider(color = Color.LightGray)
             }
         }
+
+        if (automationSteps.isNotEmpty() && !isRunning) {
+            Text("Tap a point to remove it", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    stepToRemove?.let { index ->
+        AlertDialog(
+            onDismissRequest = { stepToRemove = null },
+            title = { Text("Remove point ${index + 1}?") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.removeStep(index); stepToRemove = null }) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.updateStepsListForDisplay(emptyList()); stepToRemove = null }) {
+                    Text("Remove all")
+                }
+                TextButton(onClick = { stepToRemove = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+/** Types one point into the list. An empty delay means 0 s. */
+@Composable
+fun AddPointRow(enabled: Boolean, onAdd: (Float, Float, Long) -> Unit) {
+    var radiusInput by remember { mutableStateOf("") }
+    var angleInput by remember { mutableStateOf("") }
+    var delayInput by remember { mutableStateOf("") }
+    val radiusFocus = remember { FocusRequester() }
+
+    val radius = radiusInput.toFloatOrNull()
+    val angle = angleInput.toFloatOrNull()
+    val delay = if (delayInput.isEmpty()) 0L else delayInput.toLongOrNull()
+    val numbers = KeyboardOptions(keyboardType = KeyboardType.Number)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(radiusInput, { radiusInput = it }, Modifier.weight(1f).focusRequester(radiusFocus), enabled,
+            label = { Text("cm") }, keyboardOptions = numbers, singleLine = true)
+        OutlinedTextField(angleInput, { angleInput = it }, Modifier.weight(1f), enabled,
+            label = { Text("deg") }, keyboardOptions = numbers, singleLine = true)
+        OutlinedTextField(delayInput, { delayInput = it }, Modifier.weight(1f), enabled,
+            label = { Text("wait s") }, keyboardOptions = numbers, singleLine = true)
+        FilledIconButton(
+            onClick = {
+                if (radius != null && angle != null && delay != null) {
+                    onAdd(radius, angle, delay)
+                    radiusInput = ""
+                    angleInput = ""
+                    delayInput = ""
+                    radiusFocus.requestFocus()
+                }
+            },
+            enabled = enabled && radius != null && angle != null && delay != null
+        ) { Icon(Icons.Default.Add, contentDescription = "Add point") }
     }
 }
 
 @Composable
-fun AutomationStepRow(step: AutomationStep) {
+fun AutomationStepRow(step: AutomationStep, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val dataSize = 13.sp

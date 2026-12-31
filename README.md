@@ -3,10 +3,10 @@
 Android app that drives the mecanum rover over Wi-Fi. You give it a target as a distance and an
 angle, and it sends the move to the rover and shows where the rover says it ended up.
 
-**Version 1.1** | Android 8.0 or newer | Kotlin, Jetpack Compose
+**Version 1.2** | Android 8.0 or newer | Kotlin, Jetpack Compose
 
-Tested with unit tests and a simulated robot only. This version has not yet been confirmed on a
-phone or on the real rover.
+ABORT is confirmed on the real rover (1.1). The 1.2 additions are tested with unit tests and a simulated
+robot only.
 
 ## Safety
 
@@ -18,7 +18,8 @@ phone or on the real rover.
 ## Features
 
 - **Manual control:** send one move (radius and angle), see the reached position and the error.
-- **Automation:** load a list of points from Excel, run them in order, compare target and actual.
+- **Return to origin:** one button drives back to (0, 0). It does not restore the starting direction.
+- **Automation:** type a list of points or load it from Excel, run it in order, compare target and actual.
 - **CSV export** of the automation results.
 - **ABORT** stops the running move and drops the remaining points.
 - **Log** shows errors and messages from the robot.
@@ -35,7 +36,12 @@ this source if Android asks.
 2. Put the phone on the same Wi-Fi as the rover.
 3. Enter the Pi's IP address in the app and press Connect.
 4. **One move:** enter radius (cm) and angle (degrees), then press MOVE ROBOT.
-5. **Several moves:** swipe to the automation page, press Load Excel, pick a file, then press Send.
+5. **Several moves:** swipe to the automation page. Type a point and press **+**, once per point, or
+   press Load Excel and pick a file. Then press Send.
+
+The wait is the pause in seconds after reaching a point; empty means none. Tap a point to remove it.
+Points can be added after an Excel file; loading a file replaces the list. Send always runs the whole
+list from the first point. The list is locked while it runs.
 
 Positions are absolute: the centre is where the rover was when ROS started, and 0 degrees is the way
 it was facing. The rover refuses targets beyond 400 cm by default.
@@ -51,7 +57,7 @@ it was facing. The rover refuses targets beyond 400 cm by default.
 
 ## Build
 
-Needs JDK 17+ and the Android SDK (platform 36). Easiest is to open this folder in Android Studio.
+Needs JDK 17 or 21 (25 is too new for this Gradle) and the Android SDK (platform 36). Easiest is to open this folder in Android Studio.
 From a terminal:
 
 ```sh
@@ -93,6 +99,17 @@ Excel import (`.xls`/`.xlsx`): first sheet, row 1 is a header, columns
 
 ## Changes since the original APK
 
+**1.2**
+
+- Points can be typed into the automation list with **+**, and removed by tapping them.
+- RETURN TO ORIGIN button on the manual page.
+- MOVE ROBOT needs a number in both boxes. An empty box used to count as 0, so pressing it after ABORT
+  drove the robot to its origin.
+- The list is kept when connecting or disconnecting, and old results are cleared by Send.
+- A step that ends exactly at the origin is recorded. It used to be skipped, which put every later result
+  one row too high.
+- The result of a manual move is no longer written into a loaded list.
+
 **1.1**
 
 - ABORT publishes `STOP` on `/sys_command`. It used to send a move to (0, 0), which a moving robot
@@ -114,6 +131,8 @@ Excel import (`.xls`/`.xlsx`): first sheet, row 1 is a header, columns
 - "Actual" values are the rover's own estimate (wheels and IMU), so wheel slip does not show.
 - `error_vector` is centimetres on the robot side, but the app stores it as a percentage (not displayed).
 - The app does not notice a silent Wi-Fi drop by itself; the robot does after about 20 s and then stops.
+- An empty or non-numeric Excel cell is not reported: an empty one counts as 0, so it can send the robot
+  to its origin, and text makes the import stop at that row without a message.
 - Nothing in `ros2_ws` advertises `_rosbridge._tcp`, so scanning finds no robot. Use the IP address.
 
 ## Origin of this source

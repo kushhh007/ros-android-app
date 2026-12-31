@@ -125,6 +125,61 @@ class RobotLinkTest {
     }
 
     @Test
+    fun typedPointsSurviveReconnectingAndAreSentAsOneSequence() {
+        vm.disconnect()
+        vm.addStep(50f, 90f, 2)
+        vm.addStep(70f, 10f, 0)
+        vm.addStep(0f, 0f, 0)
+        vm.removeStep(1)
+        connect(2)
+        vm.sendAutomationFile(AutomationFile(vm.automationStepsList.value))
+        waitFor("sequence") { "steps" in received.last() }
+        assertTrue(
+            received.last(),
+            """{\"steps\":[{\"slNo\":1,\"radius\":50.0,\"angle\":90.0,\"delaySeconds\":2},{\"slNo\":2,\"radius\":0.0,\"angle\":0.0,\"delaySeconds\":0}]}""" in received.last()
+        )
+    }
+
+    @Test
+    fun reachingTheOriginExactlyCompletesTheStep() {
+        loadTwoSteps()
+        robotSays("""{"moved_radius":0.0,"moved_angle":0.0,"error_vector":0.0}""")
+        waitFor("step 1") { vm.automationStepsList.value[0].movedRadius == 0.0 }
+        assertTrue(vm.isRunning.value)
+    }
+
+    @Test
+    fun manualResultIsNotWrittenIntoALoadedList() {
+        vm.addStep(50f, 0f, 0)
+        vm.sendManualMoveCommand(10f, 0f)
+        robotSays("""{"moved_radius":10.0}""")
+        waitFor("feedback") { vm.robotFeedback.value.movedRadius == 10f }
+        assertNull(vm.automationStepsList.value[0].movedRadius)
+    }
+
+    @Test
+    fun runEndsWhenDoneCancelledOrDisconnectedButNotOnBusy() {
+        loadTwoSteps()
+        robotSays("""{"moved_radius":50.0}""")
+        robotSays("""{"moved_radius":50.0,"error":"busy: command ignored, a move is running"}""")
+        waitFor("busy") { vm.systemLogs.value.isNotEmpty() }
+        assertTrue(vm.isRunning.value)
+        robotSays("""{"moved_radius":50.0}""")
+        waitFor("done") { !vm.isRunning.value }
+        assertEquals(50.0, vm.automationStepsList.value[1].movedRadius)
+
+        loadTwoSteps()
+        assertNull(vm.automationStepsList.value[0].movedRadius)
+        robotSays("""{"moved_radius":5.0,"error":"motors not ready"}""")
+        waitFor("cancelled") { !vm.isRunning.value }
+
+        loadTwoSteps()
+        assertTrue(vm.isRunning.value)
+        vm.disconnect()
+        waitFor("disconnected") { !vm.isRunning.value }
+    }
+
+    @Test
     fun logKeepsTheNewestFiftyLines() {
         repeat(51) { robotSays("""{"log_message":"line $it"}""") }
         waitFor("last line") { vm.systemLogs.value.firstOrNull()?.message == "line 50" }
